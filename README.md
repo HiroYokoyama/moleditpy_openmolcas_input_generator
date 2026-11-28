@@ -6,7 +6,7 @@
 [![GitHub Downloads](https://img.shields.io/github/downloads/HiroYokoyama/moleditpy_openmolcas_input_generator/total)](https://github.com/HiroYokoyama/moleditpy_openmolcas_input_generator/releases)
 
 A [MoleditPy](https://github.com/HiroYokoyama/python_molecular_editor) plugin that
-writes **OpenMolcas input files (`.input`)** from the molecule in the editor,
+writes **[OpenMolcas](https://gitlab.com/Molcas/OpenMolcas) input files (`.input`)** from the molecule in the editor,
 with a live preview before you save.
 
 Every keyword the plugin emits was verified against the official
