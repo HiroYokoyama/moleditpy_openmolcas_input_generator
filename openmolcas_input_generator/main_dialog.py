@@ -65,14 +65,14 @@ def mol_to_xyz(mol):
         for atom in mol.GetAtoms():
             pos = conf.GetAtomPosition(atom.GetIdx())
             lines.append(f"{atom.GetSymbol()} {pos.x:.6f} {pos.y:.6f} {pos.z:.6f}")
-    except Exception:
+    except Exception:  # noqa: BLE001
         return "", 0
     charge = 0
     try:
         from rdkit import Chem
 
         charge = Chem.GetFormalCharge(mol)
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
     return "\n".join(lines), charge
 
@@ -82,7 +82,7 @@ def molecule_xyz_from_context(context):
     mol = None
     try:
         mol = context.current_molecule
-    except Exception:
+    except Exception:  # noqa: BLE001
         mol = None
     return mol_to_xyz(mol)
 
@@ -237,12 +237,12 @@ class OpenMolcasInputDialog(QDialog):
         if self._get_molecule is not None:
             try:
                 mol = self._get_molecule()
-            except Exception as exc:  # pragma: no cover - host API guard
+            except Exception as exc:  # noqa: BLE001  # pragma: no cover - host API guard
                 logger.warning("%s: could not read the molecule: %s", PLUGIN_NAME, exc)
         if mol is None and context is not None:
             try:
                 mol = context.current_molecule
-            except Exception:
+            except Exception:  # noqa: BLE001
                 mol = None
         xyz, charge = mol_to_xyz(mol)
         if xyz:
@@ -386,12 +386,12 @@ class OpenMolcasInputDialog(QDialog):
     def _refresh_preview(self):
         try:
             text = generate_input(self.build_settings())
-        except Exception as exc:  # show the problem instead of stale text
+        except Exception as exc:  # noqa: BLE001  # show the problem instead of stale text
             text = f"* {exc}"
         self.preview.setPlainText(text)
         try:
             self.persistent_settings.update(self.read_settings())
-        except Exception:
+        except Exception:  # noqa: BLE001, S110
             pass
 
     def _copy_preview(self):
@@ -400,7 +400,7 @@ class OpenMolcasInputDialog(QDialog):
     def _save(self):
         try:
             text = generate_input(self.build_settings())
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(self, "Cannot generate input", str(exc))
             return
         path, _ = QFileDialog.getSaveFileName(
@@ -412,5 +412,5 @@ class OpenMolcasInputDialog(QDialog):
             if self._mark_modified is not None:
                 try:
                     self._mark_modified()
-                except Exception:  # pragma: no cover - host API guard
+                except Exception:  # noqa: BLE001, S110  # pragma: no cover - host API guard
                     pass

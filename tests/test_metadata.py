@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_plugin_metadata():
     assert plugin.PLUGIN_NAME == "OpenMolcas Input Generator"
-    assert plugin.PLUGIN_VERSION == "0.1.0"
+    assert plugin.PLUGIN_VERSION == "0.1.1"
     assert plugin.PLUGIN_LICENSE == "LGPL-3.0-or-later"
     # One-name rule: package folder == registry id, a valid identifier.
     assert plugin.__name__ == "openmolcas_input_generator"
@@ -80,7 +80,7 @@ def test_version_matches_pyproject_source():
             isinstance(t, ast.Name) and t.id == "PLUGIN_VERSION" for t in node.targets
         )
     ]
-    assert values == ["0.1.0"]
+    assert values == ["0.1.1"]
 
 
 def test_cli_generate(tmp_path, capsys):

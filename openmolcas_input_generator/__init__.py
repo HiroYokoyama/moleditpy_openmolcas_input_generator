@@ -8,7 +8,7 @@ from .writer import default_settings
 logger = logging.getLogger(__name__)
 
 PLUGIN_NAME = "OpenMolcas Input Generator"
-PLUGIN_VERSION = "0.1.0"
+PLUGIN_VERSION = "0.1.1"
 PLUGIN_AUTHOR = "HiroYokoyama"
 PLUGIN_DESCRIPTION = (
     "Input generator for OpenMolcas: builds a single .input file "
@@ -56,7 +56,7 @@ def _open_dialog(mw):
         try:
             if _context is not None:
                 return _context.current_molecule
-        except Exception as exc:  # pragma: no cover - host API guard
+        except Exception as exc:  # noqa: BLE001  # pragma: no cover - host API guard
             logger.warning("%s: could not read the molecule: %s", PLUGIN_NAME, exc)
         return getattr(mw, "current_mol", None)
 
@@ -64,7 +64,7 @@ def _open_dialog(mw):
         if _context is not None:
             try:
                 _context.mark_project_modified()
-            except Exception:  # pragma: no cover - host API guard
+            except Exception:  # noqa: BLE001, S110  # pragma: no cover - host API guard
                 pass
 
     from .main_dialog import OpenMolcasInputDialog
@@ -118,7 +118,7 @@ def initialize(context):
             if dlg is not None:
                 try:
                     dlg.apply_settings(current_settings)
-                except Exception as exc:  # pragma: no cover - host API guard
+                except Exception as exc:  # noqa: BLE001  # pragma: no cover - host API guard
                     logger.warning(
                         "%s: could not apply loaded state: %s", PLUGIN_NAME, exc
                     )
