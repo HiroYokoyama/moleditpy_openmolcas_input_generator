@@ -1,0 +1,416 @@
+"""PySide6 dialog for the OpenMolcas Input Generator plugin.
+
+Layout and conventions follow the other non-Pro repo generators
+(VASP / CP2K / Quantum ESPRESSO): the dialog is constructed with
+keyword arguments (persistent_settings, get_molecule, mark_modified,
+context), exposes read_settings()/apply_settings() dicts, and keeps
+the shared persistent-settings dict in sync on every preview refresh.
+"""
+
+import logging
+
+logger = logging.getLogger(__name__)
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLineEdit,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+)
+
+from . import PLUGIN_NAME, PLUGIN_VERSION
+from .writer import (
+    BASIS_SETS,
+    FUNCTIONALS,
+    SOLVENTS,
+    MolcasSettings,
+    default_settings,
+    generate_input,
+    parse_xyz,
+)
+
+_JOB_LABELS = {
+    "Single Point": "SP",
+    "Geometry Optimization": "OPT",
+    "Frequencies": "FREQ",
+}
+_JOB_CODES = {code: label for label, code in _JOB_LABELS.items()}
+_TS_LABELS = {
+    "Minimum (no TS search)": "",
+    "TS (mode following)": "TS",
+    "FindTS": "FindTS",
+}
+_TS_CODES = {code: label for label, code in _TS_LABELS.items()}
+
+
+def mol_to_xyz(mol):
+    """XYZ text + formal charge for an RDKit molecule (or ("", 0))."""
+    if mol is None:
+        return "", 0
+    try:
+        conf = mol.GetConformer()
+        lines = [str(mol.GetNumAtoms()), ""]
+        for atom in mol.GetAtoms():
+            pos = conf.GetAtomPosition(atom.GetIdx())
+            lines.append(f"{atom.GetSymbol()} {pos.x:.6f} {pos.y:.6f} {pos.z:.6f}")
+    except Exception:
+        return "", 0
+    charge = 0
+    try:
+        from rdkit import Chem
+
+        charge = Chem.GetFormalCharge(mol)
+    except Exception:
+        pass
+    return "\n".join(lines), charge
+
+
+def molecule_xyz_from_context(context):
+    """Best-effort XYZ text + charge for the molecule in the editor."""
+    mol = None
+    try:
+        mol = context.current_molecule
+    except Exception:
+        mol = None
+    return mol_to_xyz(mol)
+
+
+class OpenMolcasInputDialog(QDialog):
+    """Dialog that builds an OpenMolcas .input file from dialog state."""
+
+    def __init__(
+        self,
+        parent=None,
+        persistent_settings=None,
+        get_molecule=None,
+        mark_modified=None,
+        context=None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle(f"{PLUGIN_NAME} v{PLUGIN_VERSION}")
+        self.resize(940, 720)
+        self.setWindowFlags(
+            self.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint
+        )
+        self.setSizeGripEnabled(True)
+        self._context = context
+        self._get_molecule = get_molecule
+        self._mark_modified = mark_modified
+        self.persistent_settings = (
+            persistent_settings if persistent_settings is not None else {}
+        )
+
+        root = QHBoxLayout(self)
+        left = QVBoxLayout()
+        right = QVBoxLayout()
+        root.addLayout(left, 1)
+        root.addLayout(right, 1)
+
+        form = QFormLayout()
+        self.title_edit = QLineEdit("OpenMolcas calculation")
+        form.addRow("Title", self.title_edit)
+
+        self.method_combo = QComboBox()
+        self.method_combo.addItems(["HF", "DFT", "MP2", "RASSCF"])
+        form.addRow("Method", self.method_combo)
+
+        self.functional_combo = QComboBox()
+        self.functional_combo.setEditable(True)
+        self.functional_combo.addItems(FUNCTIONALS)
+        form.addRow("Functional (DFT)", self.functional_combo)
+
+        self.basis_combo = QComboBox()
+        self.basis_combo.setEditable(True)
+        self.basis_combo.addItems(BASIS_SETS)
+        form.addRow("Basis set", self.basis_combo)
+
+        self.job_combo = QComboBox()
+        self.job_combo.addItems(list(_JOB_LABELS))
+        form.addRow("Job", self.job_combo)
+
+        self.ts_combo = QComboBox()
+        self.ts_combo.addItems(list(_TS_LABELS))
+        form.addRow("TS search (OPT)", self.ts_combo)
+
+        self.charge_spin = QSpinBox()
+        self.charge_spin.setRange(-10, 10)
+        form.addRow("Charge", self.charge_spin)
+
+        self.mult_spin = QSpinBox()
+        self.mult_spin.setRange(1, 10)
+        self.mult_spin.setValue(1)
+        form.addRow("Multiplicity", self.mult_spin)
+
+        self.uhf_check = QCheckBox("UHF (open shell)")
+        form.addRow("", self.uhf_check)
+
+        self.ricd_check = QCheckBox("RICD (Cholesky / RI integrals)")
+        form.addRow("", self.ricd_check)
+
+        self.cd_spin = QDoubleSpinBox()
+        self.cd_spin.setRange(0.0, 0.1)
+        self.cd_spin.setDecimals(7)
+        self.cd_spin.setSingleStep(0.00001)
+        self.cd_spin.setSpecialValueText("default (1.0E-4)")
+        form.addRow("CD threshold", self.cd_spin)
+
+        self.solvent_combo = QComboBox()
+        self.solvent_combo.addItem("None (gas phase)", "")
+        for name in SOLVENTS:
+            self.solvent_combo.addItem(name, name)
+        form.addRow("PCM solvent", self.solvent_combo)
+
+        self.mp2_freeze_spin = QSpinBox()
+        self.mp2_freeze_spin.setRange(0, 500)
+        form.addRow("MP2 frozen orbitals (FREEze)", self.mp2_freeze_spin)
+        left.addLayout(form)
+
+        rasscf_box = QGroupBox("RASSCF active space")
+        rasscf_form = QFormLayout(rasscf_box)
+        self.nactel_spin = QSpinBox()
+        self.nactel_spin.setRange(0, 100)
+        rasscf_form.addRow("Active electrons (nActEl)", self.nactel_spin)
+        self.ras2_spin = QSpinBox()
+        self.ras2_spin.setRange(0, 100)
+        rasscf_form.addRow("RAS2 orbitals", self.ras2_spin)
+        self.ciroots_spin = QSpinBox()
+        self.ciroots_spin.setRange(1, 20)
+        self.ciroots_spin.setValue(1)
+        rasscf_form.addRow("CI roots", self.ciroots_spin)
+        self.inactive_spin = QSpinBox()
+        self.inactive_spin.setRange(0, 500)
+        rasscf_form.addRow("Inactive orbitals", self.inactive_spin)
+        self.ras1_spin = QSpinBox()
+        self.ras1_spin.setRange(0, 100)
+        rasscf_form.addRow("RAS1 orbitals", self.ras1_spin)
+        self.ras3_spin = QSpinBox()
+        self.ras3_spin.setRange(0, 100)
+        rasscf_form.addRow("RAS3 orbitals", self.ras3_spin)
+        self.ras1_holes_spin = QSpinBox()
+        self.ras1_holes_spin.setRange(0, 100)
+        rasscf_form.addRow("Max holes in RAS1", self.ras1_holes_spin)
+        self.ras3_el_spin = QSpinBox()
+        self.ras3_el_spin.setRange(0, 100)
+        rasscf_form.addRow("Max electrons in RAS3", self.ras3_el_spin)
+        self.rassi_check = QCheckBox("Spin-orbit RASSI (single point)")
+        rasscf_form.addRow("", self.rassi_check)
+        left.addWidget(rasscf_box)
+
+        caspt2_box = QGroupBox("CASPT2 (after RASSCF)")
+        caspt2_form = QFormLayout(caspt2_box)
+        self.caspt2_check = QCheckBox("Run CASPT2")
+        caspt2_form.addRow("", self.caspt2_check)
+        self.ipea_spin = QDoubleSpinBox()
+        self.ipea_spin.setRange(0.0, 1.0)
+        self.ipea_spin.setDecimals(2)
+        self.ipea_spin.setSingleStep(0.05)
+        self.ipea_spin.setValue(0.25)
+        caspt2_form.addRow("IPEA shift", self.ipea_spin)
+        self.imag_spin = QDoubleSpinBox()
+        self.imag_spin.setRange(0.0, 1.0)
+        self.imag_spin.setDecimals(2)
+        self.imag_spin.setSingleStep(0.05)
+        caspt2_form.addRow("Imaginary shift", self.imag_spin)
+        self.multistate_check = QCheckBox("MS-CASPT2 over all CI roots")
+        caspt2_form.addRow("", self.multistate_check)
+        left.addWidget(caspt2_box)
+        left.addStretch(1)
+
+        right.addWidget(QGroupBox("Coordinates (XYZ)"))
+        self.xyz_edit = QPlainTextEdit()
+        self.xyz_edit.setPlaceholderText("3\n\nO 0.0 0.0 0.0\nH ...")
+        right.addWidget(self.xyz_edit, 1)
+
+        mol = None
+        if self._get_molecule is not None:
+            try:
+                mol = self._get_molecule()
+            except Exception as exc:  # pragma: no cover - host API guard
+                logger.warning("%s: could not read the molecule: %s", PLUGIN_NAME, exc)
+        if mol is None and context is not None:
+            try:
+                mol = context.current_molecule
+            except Exception:
+                mol = None
+        xyz, charge = mol_to_xyz(mol)
+        if xyz:
+            self.xyz_edit.setPlainText(xyz)
+            self.charge_spin.setValue(charge)
+
+        right.addWidget(QGroupBox("Preview (.input)"))
+        self.preview = QPlainTextEdit()
+        self.preview.setReadOnly(True)
+        right.addWidget(self.preview, 1)
+
+        buttons = QHBoxLayout()
+        self.save_button = QPushButton("Save .input…")
+        self.save_button.clicked.connect(self._save)
+        buttons.addWidget(self.save_button)
+        copy_button = QPushButton("Copy")
+        copy_button.clicked.connect(self._copy_preview)
+        buttons.addWidget(copy_button)
+        close_button = QPushButton("Close")
+        close_button.clicked.connect(self.reject)
+        buttons.addWidget(close_button)
+        right.addLayout(buttons)
+
+        if self.persistent_settings:
+            self.apply_settings(self.persistent_settings)
+
+        watched = (
+            self.title_edit,
+            self.method_combo,
+            self.functional_combo,
+            self.basis_combo,
+            self.job_combo,
+            self.ts_combo,
+            self.solvent_combo,
+            self.charge_spin,
+            self.mult_spin,
+            self.cd_spin,
+            self.ipea_spin,
+            self.imag_spin,
+            self.mp2_freeze_spin,
+            self.nactel_spin,
+            self.ras2_spin,
+            self.ciroots_spin,
+            self.inactive_spin,
+            self.ras1_spin,
+            self.ras3_spin,
+            self.ras1_holes_spin,
+            self.ras3_el_spin,
+            self.uhf_check,
+            self.ricd_check,
+            self.caspt2_check,
+            self.multistate_check,
+            self.rassi_check,
+            self.xyz_edit,
+        )
+        for widget in watched:
+            if isinstance(widget, QPlainTextEdit):
+                widget.textChanged.connect(self._refresh_preview)
+            elif isinstance(widget, QComboBox):
+                widget.currentTextChanged.connect(self._refresh_preview)
+            elif isinstance(widget, (QSpinBox, QDoubleSpinBox)):
+                widget.valueChanged.connect(self._refresh_preview)
+            elif isinstance(widget, QCheckBox):
+                widget.toggled.connect(self._refresh_preview)
+            else:
+                widget.textChanged.connect(self._refresh_preview)
+        self._refresh_preview()
+
+    # -- settings dict (the sibling generators' read/apply pattern) --
+
+    def read_settings(self):
+        """Current dialog state as a plain dict (no coordinates)."""
+        return {
+            "title": self.title_edit.text().strip() or "OpenMolcas calculation",
+            "method": self.method_combo.currentText(),
+            "functional": self.functional_combo.currentText().strip(),
+            "basis": self.basis_combo.currentText().strip(),
+            "job": _JOB_LABELS[self.job_combo.currentText()],
+            "charge": self.charge_spin.value(),
+            "multiplicity": self.mult_spin.value(),
+            "uhf": self.uhf_check.isChecked(),
+            "ricd": self.ricd_check.isChecked(),
+            "cd_threshold": self.cd_spin.value(),
+            "solvent": self.solvent_combo.currentData() or "",
+            "mp2_freeze": self.mp2_freeze_spin.value(),
+            "ts_keyword": _TS_LABELS[self.ts_combo.currentText()],
+            "n_act_el": self.nactel_spin.value(),
+            "ras2": self.ras2_spin.value(),
+            "ci_roots": self.ciroots_spin.value(),
+            "inactive": self.inactive_spin.value(),
+            "ras1_orbs": self.ras1_spin.value(),
+            "ras3_orbs": self.ras3_spin.value(),
+            "ras1_holes": self.ras1_holes_spin.value(),
+            "ras3_electrons": self.ras3_el_spin.value(),
+            "caspt2": self.caspt2_check.isChecked(),
+            "caspt2_ipea": self.ipea_spin.value(),
+            "caspt2_imag": self.imag_spin.value(),
+            "caspt2_multistate": self.multistate_check.isChecked(),
+            "rassi_so": self.rassi_check.isChecked(),
+        }
+
+    def apply_settings(self, settings):
+        """Apply a settings dict (merged over the writer defaults)."""
+        merged = {**default_settings(), **(settings or {})}
+        self.title_edit.setText(merged["title"])
+        self.method_combo.setCurrentText(merged["method"])
+        self.functional_combo.setCurrentText(merged["functional"])
+        self.basis_combo.setCurrentText(merged["basis"])
+        self.job_combo.setCurrentText(_JOB_CODES.get(merged["job"], "Single Point"))
+        self.ts_combo.setCurrentText(_TS_CODES.get(merged["ts_keyword"], ""))
+        index = self.solvent_combo.findData(merged["solvent"])
+        self.solvent_combo.setCurrentIndex(max(index, 0))
+        self.charge_spin.setValue(merged["charge"])
+        self.mult_spin.setValue(merged["multiplicity"])
+        self.uhf_check.setChecked(merged["uhf"])
+        self.ricd_check.setChecked(merged["ricd"])
+        self.cd_spin.setValue(merged["cd_threshold"])
+        self.mp2_freeze_spin.setValue(merged["mp2_freeze"])
+        self.nactel_spin.setValue(merged["n_act_el"])
+        self.ras2_spin.setValue(merged["ras2"])
+        self.ciroots_spin.setValue(merged["ci_roots"])
+        self.inactive_spin.setValue(merged["inactive"])
+        self.ras1_spin.setValue(merged["ras1_orbs"])
+        self.ras3_spin.setValue(merged["ras3_orbs"])
+        self.ras1_holes_spin.setValue(merged["ras1_holes"])
+        self.ras3_el_spin.setValue(merged["ras3_electrons"])
+        self.caspt2_check.setChecked(merged["caspt2"])
+        self.ipea_spin.setValue(merged["caspt2_ipea"])
+        self.imag_spin.setValue(merged["caspt2_imag"])
+        self.multistate_check.setChecked(merged["caspt2_multistate"])
+        self.rassi_check.setChecked(merged["rassi_so"])
+        self._refresh_preview()
+
+    def build_settings(self):
+        """Build MolcasSettings from the current dialog state."""
+        xyz = self.xyz_edit.toPlainText().strip()
+        atoms = parse_xyz(xyz) if xyz else []
+        values = self.read_settings()
+        return MolcasSettings(atoms=atoms, **values)
+
+    def _refresh_preview(self):
+        try:
+            text = generate_input(self.build_settings())
+        except Exception as exc:  # show the problem instead of stale text
+            text = f"* {exc}"
+        self.preview.setPlainText(text)
+        try:
+            self.persistent_settings.update(self.read_settings())
+        except Exception:
+            pass
+
+    def _copy_preview(self):
+        QApplication.clipboard().setText(self.preview.toPlainText())
+
+    def _save(self):
+        try:
+            text = generate_input(self.build_settings())
+        except Exception as exc:
+            QMessageBox.warning(self, "Cannot generate input", str(exc))
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save OpenMolcas input", "molcas.input", "Molcas input (*.input)"
+        )
+        if path:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            if self._mark_modified is not None:
+                try:
+                    self._mark_modified()
+                except Exception:  # pragma: no cover - host API guard
+                    pass
