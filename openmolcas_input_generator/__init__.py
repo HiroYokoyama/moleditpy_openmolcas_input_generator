@@ -8,7 +8,7 @@ from .writer import default_settings
 logger = logging.getLogger(__name__)
 
 PLUGIN_NAME = "OpenMolcas Input Generator"
-PLUGIN_VERSION = "0.1.1"
+PLUGIN_VERSION = "0.1.2"
 PLUGIN_AUTHOR = "HiroYokoyama"
 PLUGIN_DESCRIPTION = (
     "Input generator for OpenMolcas: builds a single .input file "
@@ -21,7 +21,7 @@ PLUGIN_CATEGORY = "Export"
 PLUGIN_TAGS = ["DFT", "Generator"]
 PLUGIN_DEPENDENCIES = ["rdkit", "PySide6-Essentials"]
 PLUGIN_SUPPORTED_MOLEDITPY_VERSION = ">=5.0.0, <6.0.0"
-PLUGIN_SUPPORTED_PYTHON_VERSION = ">=3.9, <3.15"
+PLUGIN_SUPPORTED_PYTHON_VERSION = ">=3.9"
 PLUGIN_LICENSE = "LGPL-3.0-or-later"
 
 SETTINGS_FILE = os.path.join(os.path.dirname(__file__), "settings.json")
