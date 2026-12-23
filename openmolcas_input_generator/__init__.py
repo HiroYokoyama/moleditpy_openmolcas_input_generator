@@ -8,7 +8,7 @@ from .writer import default_settings
 logger = logging.getLogger(__name__)
 
 PLUGIN_NAME = "OpenMolcas Input Generator"
-PLUGIN_VERSION = "0.1.4"
+PLUGIN_VERSION = "0.1.5"
 PLUGIN_AUTHOR = "HiroYokoyama"
 PLUGIN_DESCRIPTION = (
     "Input generator for OpenMolcas: builds a single .input file "

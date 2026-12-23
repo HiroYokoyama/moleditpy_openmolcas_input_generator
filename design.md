@@ -100,7 +100,7 @@ is generated: one RASSCF run, all of its CI roots.
 |---|---|---|
 | Loop | `>>> Do While` … `>>> EndDo` around &SEWARD / &SCF (or &RASSCF) / &SLAPAF; &GATEWAY stays outside the loop | Tut. §3.2.2 examples; UG §4.2.54 example (`> DoWhile`) |
 | Optimizer | `&SLAPAF` with no keywords ("There are no compulsory keywords") | UG §4.2.54.4 |
-| TS search | `TS` (mode-following) or `FindTS` written after `&SLAPAF` inside the loop; both are listed SLAPAF basic keywords. Note: the manual's FindTS route pairs with GATEWAY Constraints/TSConstraints, which this generator does not emit — `TS` is the self-contained route. As written, a FindTS run stops after the first geometry; the dialog says that the constraints have to be added by hand | Tut. §3.2.2 / §3.3.17 (SLAPAF keywords) |
+| TS search | `TS` (mode-following) written after `&SLAPAF` inside the loop. `FindTS` is not offered: it pairs with GATEWAY Constraints/TSConstraints, which this generator does not write, and stops after the first geometry without them | Tut. §3.2.2 / §3.3.17 (SLAPAF keywords) |
 
 ### Frequencies (Tutorials §3.2.2)
 
