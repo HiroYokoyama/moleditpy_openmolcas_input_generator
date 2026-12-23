@@ -6,7 +6,7 @@ Usage:
                       [--charge N] [--multiplicity N] [--uhf] [--ricd]
                       [--cd-threshold F] [--solvent NAME]
                       [--mp2-freeze N] [--ts TS|FindTS]
-                      [--nactel N] [--ras2 N] [--ciroots N]
+                      [--nactel N] [--ras2 N] [--ciroots N] [--rlxroot N]
                       [--inactive N] [--ras1 N] [--ras3 N]
                       [--ras1-holes N] [--ras3-electrons N]
                       [--caspt2] [--ipea F] [--imaginary F] [--multistate]
@@ -41,6 +41,7 @@ def main(argv=None):
     gen.add_argument("--nactel", type=int, default=0)
     gen.add_argument("--ras2", type=int, default=0)
     gen.add_argument("--ciroots", type=int, default=1)
+    gen.add_argument("--rlxroot", type=int, default=1)
     gen.add_argument("--inactive", type=int, default=0)
     gen.add_argument("--ras1", type=int, default=0)
     gen.add_argument("--ras3", type=int, default=0)
@@ -74,6 +75,7 @@ def main(argv=None):
         n_act_el=args.nactel,
         ras2=args.ras2,
         ci_roots=args.ciroots,
+        relax_root=args.rlxroot,
         inactive=args.inactive,
         ras1_orbs=args.ras1,
         ras3_orbs=args.ras3,

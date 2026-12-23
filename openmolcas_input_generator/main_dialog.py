@@ -77,6 +77,45 @@ def mol_to_xyz(mol):
     return "\n".join(lines), charge
 
 
+def charge_and_multiplicity(mol):
+    """(charge, multiplicity) of an RDKit molecule, or None if unreadable.
+
+    The multiplicity comes from the radical electrons; the electron count
+    settles what they leave open.
+    """
+    try:
+        charge = electrons = unpaired = 0
+        for atom in mol.GetAtoms():
+            charge += atom.GetFormalCharge()
+            electrons += atom.GetAtomicNum()
+            unpaired += atom.GetNumRadicalElectrons()
+        electrons -= charge
+        if (electrons - unpaired) % 2:
+            unpaired = unpaired - 1 if unpaired else 1
+        return int(charge), int(unpaired) + 1
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def charge_signature(mol):
+    """What the charge and multiplicity depend on; None if unreadable.
+
+    Lists, not tuples, so that it compares equal after a project was
+    saved and loaded.
+    """
+    try:
+        return [
+            [
+                int(atom.GetAtomicNum()),
+                int(atom.GetFormalCharge()),
+                int(atom.GetNumRadicalElectrons()),
+            ]
+            for atom in mol.GetAtoms()
+        ]
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def molecule_xyz_from_context(context):
     """Best-effort XYZ text + charge for the molecule in the editor."""
     mol = None
@@ -189,6 +228,13 @@ class OpenMolcasInputDialog(QDialog):
         self.ciroots_spin.setRange(1, 20)
         self.ciroots_spin.setValue(1)
         rasscf_form.addRow("CI roots", self.ciroots_spin)
+        self.relaxroot_spin = QSpinBox()
+        self.relaxroot_spin.setRange(1, 20)
+        self.relaxroot_spin.setToolTip(
+            "With more than one CI root: the state that an optimization or "
+            "frequency job follows (1 = lowest)"
+        )
+        rasscf_form.addRow("Root to optimize", self.relaxroot_spin)
         self.inactive_spin = QSpinBox()
         self.inactive_spin.setRange(0, 500)
         rasscf_form.addRow("Inactive orbitals", self.inactive_spin)
@@ -244,10 +290,11 @@ class OpenMolcasInputDialog(QDialog):
                 mol = context.current_molecule
             except Exception:  # noqa: BLE001
                 mol = None
-        xyz, charge = mol_to_xyz(mol)
+        xyz, _ = mol_to_xyz(mol)
         if xyz:
             self.xyz_edit.setPlainText(xyz)
-            self.charge_spin.setValue(charge)
+        self._molecule_xyz = self.xyz_edit.toPlainText()
+        self._charge_signature = None
 
         right.addWidget(QGroupBox("Preview (.input)"))
         self.preview = QPlainTextEdit()
@@ -268,6 +315,15 @@ class OpenMolcasInputDialog(QDialog):
 
         if self.persistent_settings:
             self.apply_settings(self.persistent_settings)
+        # After the settings: their charge and multiplicity belong to the
+        # molecule they were last used for, and are kept for that one only.
+        signature = charge_signature(mol) if xyz else None
+        if signature is not None and signature != self._charge_signature:
+            derived = charge_and_multiplicity(mol)
+            if derived is not None:
+                self.charge_spin.setValue(derived[0])
+                self.mult_spin.setValue(derived[1])
+        self._charge_signature = signature
 
         watched = (
             self.title_edit,
@@ -286,6 +342,7 @@ class OpenMolcasInputDialog(QDialog):
             self.nactel_spin,
             self.ras2_spin,
             self.ciroots_spin,
+            self.relaxroot_spin,
             self.inactive_spin,
             self.ras1_spin,
             self.ras3_spin,
@@ -332,6 +389,7 @@ class OpenMolcasInputDialog(QDialog):
             "n_act_el": self.nactel_spin.value(),
             "ras2": self.ras2_spin.value(),
             "ci_roots": self.ciroots_spin.value(),
+            "relax_root": self.relaxroot_spin.value(),
             "inactive": self.inactive_spin.value(),
             "ras1_orbs": self.ras1_spin.value(),
             "ras3_orbs": self.ras3_spin.value(),
@@ -347,6 +405,8 @@ class OpenMolcasInputDialog(QDialog):
     def apply_settings(self, settings):
         """Apply a settings dict (merged over the writer defaults)."""
         merged = {**default_settings(), **(settings or {})}
+        # The atoms that the charge and multiplicity below were set for.
+        self._charge_signature = merged.get("charge_mult_atoms")
         self.title_edit.setText(merged["title"])
         self.method_combo.setCurrentText(merged["method"])
         self.functional_combo.setCurrentText(merged["functional"])
@@ -364,6 +424,7 @@ class OpenMolcasInputDialog(QDialog):
         self.nactel_spin.setValue(merged["n_act_el"])
         self.ras2_spin.setValue(merged["ras2"])
         self.ciroots_spin.setValue(merged["ci_roots"])
+        self.relaxroot_spin.setValue(merged["relax_root"])
         self.inactive_spin.setValue(merged["inactive"])
         self.ras1_spin.setValue(merged["ras1_orbs"])
         self.ras3_spin.setValue(merged["ras3_orbs"])
@@ -391,6 +452,15 @@ class OpenMolcasInputDialog(QDialog):
         self.preview.setPlainText(text)
         try:
             self.persistent_settings.update(self.read_settings())
+            # Which atoms the charge and multiplicity were set for. Not
+            # known when the coordinates were edited by hand.
+            if (
+                self._charge_signature is not None
+                and self.xyz_edit.toPlainText() == self._molecule_xyz
+            ):
+                self.persistent_settings["charge_mult_atoms"] = self._charge_signature
+            else:
+                self.persistent_settings.pop("charge_mult_atoms", None)
         except Exception:  # noqa: BLE001, S110
             pass
 

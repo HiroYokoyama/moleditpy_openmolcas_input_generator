@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_plugin_metadata():
     assert plugin.PLUGIN_NAME == "OpenMolcas Input Generator"
-    assert plugin.PLUGIN_VERSION == "0.1.2"
+    assert plugin.PLUGIN_VERSION == "0.1.3"
     assert plugin.PLUGIN_LICENSE == "LGPL-3.0-or-later"
     # One-name rule: package folder == registry id, a valid identifier.
     assert plugin.__name__ == "openmolcas_input_generator"
@@ -80,7 +80,7 @@ def test_version_matches_pyproject_source():
             isinstance(t, ast.Name) and t.id == "PLUGIN_VERSION" for t in node.targets
         )
     ]
-    assert values == ["0.1.2"]
+    assert values == ["0.1.3"]
 
 
 def test_cli_generate(tmp_path, capsys):
@@ -122,3 +122,14 @@ def test_cli_expansion_flags(tmp_path, capsys):
     assert " CDTHreshold = 1.0E-07\n" in out
     assert " SOLVent = water\n" in out
     assert out.endswith("&CASPT2\n RFPErt\n")
+
+
+def test_cli_root_to_optimize(tmp_path, capsys):
+    xyz = tmp_path / "water.xyz"
+    xyz.write_text("3\n\nO 0 0 0\nH 0.758602 0 0.504284\nH 0.758602 0 -0.504284\n")
+    from openmolcas_input_generator.__main__ import main
+
+    args = ["generate", str(xyz), "--method", "RASSCF", "--nactel", "4"]
+    args += ["--ras2", "4", "--ciroots", "3", "--job", "OPT", "--rlxroot", "2"]
+    assert main(args) == 0
+    assert " RLXRoot = 2\n" in capsys.readouterr().out
