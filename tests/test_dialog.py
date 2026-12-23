@@ -235,7 +235,10 @@ def test_loaded_project_keeps_its_typed_multiplicity(monkeypatch):
     monkeypatch.setattr(plugin, "current_settings", default_settings())
     plugin.initialize(context)
     context.open()
-    context.windows[plugin.WINDOW_ID].close()
+    # Coordinates edited in a closed window have no say in the next project.
+    dialog = context.windows[plugin.WINDOW_ID]
+    dialog.xyz_edit.setPlainText("1\n\nHe 0 0 0\n")
+    dialog.close()
 
     # The host calls the load handler before it shows the new molecule.
     context.load({"settings": saved})

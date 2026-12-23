@@ -117,7 +117,9 @@ def initialize(context):
             current_settings.pop("charge_mult_atoms", None)
             current_settings.update(saved)
             dlg = context.get_window(WINDOW_ID)
-            if dlg is not None:
+            # A closed dialog is never shown again. It would write its own
+            # state, with edited coordinates, back over the loaded settings.
+            if dlg is not None and dlg.isVisible():
                 try:
                     dlg.apply_settings(current_settings)
                 except Exception as exc:  # noqa: BLE001  # pragma: no cover - host API guard
