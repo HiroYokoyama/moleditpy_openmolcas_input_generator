@@ -190,9 +190,47 @@ def test_charge_of_hand_edited_coordinates_is_not_kept():
     second.close()
 
 
+class _Context:
+    def __init__(self, molecule):
+        self.current_molecule = molecule
+        self.windows = {}
+
+    def add_export_action(self, _label, callback):
+        self.open = callback
+
+    def register_save_handler(self, fn):
+        self.save = fn
+
+    def register_load_handler(self, fn):
+        self.load = fn
+
+    def register_document_reset_handler(self, fn):
+        self.reset = fn
+
+    def get_window(self, window_id):
+        return self.windows.get(window_id)
+
+    def register_window(self, window_id, window):
+        self.windows[window_id] = window
+
+    def get_main_window(self):
+        return None
+
+
+def _plugin_with(molecule, monkeypatch):
+    import openmolcas_input_generator as plugin
+    from openmolcas_input_generator.writer import default_settings
+
+    context = _Context(molecule)
+    monkeypatch.setattr(plugin, "_context", None)
+    monkeypatch.setattr(plugin, "_dialog_opened", False)
+    monkeypatch.setattr(plugin, "current_settings", default_settings())
+    plugin.initialize(context)
+    return plugin, context
+
+
 def test_loaded_project_keeps_its_typed_multiplicity(monkeypatch):
     _app()
-    import openmolcas_input_generator as plugin
     from openmolcas_input_generator.writer import default_settings
 
     water, methyl = _mol("O"), _mol("[CH3]")
@@ -201,39 +239,7 @@ def test_loaded_project_keeps_its_typed_multiplicity(monkeypatch):
     dialog.mult_spin.setValue(3)
     dialog.close()
 
-    class Context:
-        current_molecule = methyl
-
-        def __init__(self):
-            self.windows = {}
-            self.handlers = {}
-
-        def add_export_action(self, _label, callback):
-            self.open = callback
-
-        def register_save_handler(self, fn):
-            pass
-
-        def register_load_handler(self, fn):
-            self.load = fn
-
-        def register_document_reset_handler(self, fn):
-            pass
-
-        def get_window(self, window_id):
-            return self.windows.get(window_id)
-
-        def register_window(self, window_id, window):
-            self.windows[window_id] = window
-
-        def get_main_window(self):
-            return None
-
-    context = Context()
-    monkeypatch.setattr(plugin, "_context", None)
-    monkeypatch.setattr(plugin, "_dialog_opened", False)
-    monkeypatch.setattr(plugin, "current_settings", default_settings())
-    plugin.initialize(context)
+    plugin, context = _plugin_with(methyl, monkeypatch)
     context.open()
     # Coordinates edited in a closed window have no say in the next project.
     dialog = context.windows[plugin.WINDOW_ID]
@@ -272,3 +278,96 @@ def test_root_to_optimize_is_remembered():
     dialog = OpenMolcasInputDialog(persistent_settings=shared)
     assert dialog.build_settings().relax_root == 2
     dialog.close()
+
+
+# --- The molecule and the project as they are now ---
+
+
+def _symbols(dialog):
+    return [line.split()[0] for line in dialog.xyz_edit.toPlainText().splitlines()[2:]]
+
+
+@pytest.fixture
+def opened(monkeypatch):
+    _app()
+    plugin, context = _plugin_with(_mol("O"), monkeypatch)
+    context.open()
+    dialog = context.windows[plugin.WINDOW_ID]
+    yield context, dialog
+    dialog.close()
+
+
+def test_menu_entry_updates_an_open_window(opened):
+    context, dialog = opened
+    context.current_molecule = _mol("[NH4+]")
+    context.open()
+    assert _symbols(dialog) == ["N", "H", "H", "H", "H"]
+    assert " Charge = 1\n" in dialog.preview.toPlainText()
+
+
+def test_coming_back_to_the_window_updates_it(opened):
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QApplication
+
+    context, dialog = opened
+    context.current_molecule = _mol("[CH3]")
+    QApplication.sendEvent(dialog, QEvent(QEvent.Type.WindowActivate))
+    assert _symbols(dialog) == ["C", "H", "H", "H"]
+    assert dialog.mult_spin.value() == 2
+    context.current_molecule = None
+    QApplication.sendEvent(dialog, QEvent(QEvent.Type.WindowActivate))
+    assert "no 3D molecule" in dialog.molecule_note.text()
+
+
+def test_save_writes_the_molecule_as_it_is_now(opened, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QFileDialog
+
+    context, dialog = opened
+    target = tmp_path / "molcas.input"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(target), ""))
+    context.current_molecule.GetConformer().SetAtomPosition(0, (0.0, 0.0, 9.5))
+    dialog._save()
+    assert " O 0.000000 0.000000 9.500000\n" in target.read_text(encoding="utf-8")
+
+
+def test_hand_edited_coordinates_are_kept_until_reload(opened):
+    context, dialog = opened
+    dialog.xyz_edit.setPlainText("1\n\nHe 0 0 0\n")
+    context.current_molecule = _mol("[NH4+]")
+    context.open()
+    assert _symbols(dialog) == ["He"]
+    assert "edited by hand" in dialog.molecule_note.text()
+    dialog.reload_button.click()
+    assert _symbols(dialog) == ["N", "H", "H", "H", "H"]
+    assert dialog.molecule_note.isHidden()
+
+
+def test_project_settings_survive_without_opening_the_dialog(monkeypatch):
+    _plugin, context = _plugin_with(None, monkeypatch)
+    context.load({"settings": {"basis": "cc-pVQZ"}})
+    assert context.save()["settings"]["basis"] == "cc-pVQZ"
+
+
+def test_loaded_project_replaces_the_previous_one_in_an_open_window(opened):
+    context, dialog = opened
+    dialog.basis_combo.setCurrentText("cc-pVTZ")
+    dialog.solvent_combo.setCurrentText("water")
+    dialog.xyz_edit.setPlainText("1\n\nHe 0 0 0\n")
+    # An older or shorter record: what it does not say is the default.
+    context.load({"settings": {"basis": "cc-pVQZ"}})
+    context.current_molecule = _mol("[CH3]")
+    context.open()
+    assert _symbols(dialog) == ["C", "H", "H", "H"]
+    assert dialog.mult_spin.value() == 2
+    saved = context.save()["settings"]
+    assert (saved["basis"], saved["solvent"]) == ("cc-pVQZ", "")
+
+
+def test_automatic_values_are_labelled(opened):
+    _context, dialog = opened
+    assert dialog.inactive_spin.text() == "automatic"
+    assert dialog.mp2_freeze_spin.text().startswith("automatic")
+    dialog.method_combo.setCurrentText("MP2")
+    assert "FREEze" not in dialog.preview.toPlainText()
+    dialog.mp2_all_electron_check.setChecked(True)
+    assert " FREEze = 0" in dialog.preview.toPlainText()

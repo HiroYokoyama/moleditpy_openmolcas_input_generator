@@ -68,7 +68,7 @@ the manual is excluded and listed below — never guessed.
 |---|---|---|
 | Module header, no compulsory keywords | `&MBPT2` after an &SCF reference ("No compulsory keywords are required for MBPT2") | UG §4.2.31.4 |
 | Closed shells only | multiplicity > 1 or UHF is refused: MBPT2 is for a "closed-shell Hartree–Fock reference wave function", and gives a wrong energy instead of an error for a UHF one | UG §4.2.31 (Description) |
-| Frozen core | `FREEze = 2` — one integer, the total number of frozen occupied orbitals (the per-symmetry FROZen/DELEted forms are not offered) | UG §4.2.31.4.1 |
+| Frozen core | `FREEze = 2` — one integer, the total number of frozen occupied orbitals (the per-symmetry FROZen/DELEted forms are not offered). Without the keyword the non-valence orbitals are frozen, so an all-electron run writes `FREEze = 0` | UG §4.2.31.4.1 |
 
 ### &CASPT2 (Users Guide §4.2.3; Tutorials §3.3.8)
 
@@ -100,13 +100,18 @@ is generated: one RASSCF run, all of its CI roots.
 |---|---|---|
 | Loop | `>>> Do While` … `>>> EndDo` around &SEWARD / &SCF (or &RASSCF) / &SLAPAF; &GATEWAY stays outside the loop | Tut. §3.2.2 examples; UG §4.2.54 example (`> DoWhile`) |
 | Optimizer | `&SLAPAF` with no keywords ("There are no compulsory keywords") | UG §4.2.54.4 |
-| TS search | `TS` (mode-following) or `FindTS` written after `&SLAPAF` inside the loop; both are listed SLAPAF basic keywords. Note: the manual's FindTS route pairs with GATEWAY Constraints/TSConstraints, which this generator does not emit — `TS` is the self-contained route | Tut. §3.2.2 / §3.3.17 (SLAPAF keywords) |
+| TS search | `TS` (mode-following) or `FindTS` written after `&SLAPAF` inside the loop; both are listed SLAPAF basic keywords. Note: the manual's FindTS route pairs with GATEWAY Constraints/TSConstraints, which this generator does not emit — `TS` is the self-contained route. As written, a FindTS run stops after the first geometry; the dialog says that the constraints have to be added by hand | Tut. §3.2.2 / §3.3.17 (SLAPAF keywords) |
 
 ### Frequencies (Tutorials §3.2.2)
 
 | Item | Emitted form | Source |
 |---|---|---|
 | Hessian + frequencies | `&MCKINLEY` with no keywords, after the SCF/RASSCF step: "Molcas simply requires input for the MCKINLEY program to perform the entire calculation by using keywords Perturbation and Hessian, while program MCLR will be called automatically but requires no input"; the worked example emits a bare `&MCKINLEY` | Tut. §3.2.2 (optimization + Hessian example) |
+
+HF and RASSCF frequencies with a PCM solvent are refused: in OpenMolcas
+23.10 the solvent part is missing in the analytic Hessian, and the run
+ends normally with meaningless frequencies (water HF/STO-3G). DFT with
+PCM is not affected. Newer versions were not tried.
 
 Note on the originally planned "&ALASKA + &MCLR" frequency route:
 the manual does **not** prescribe explicit &ALASKA/&MCLR blocks for a

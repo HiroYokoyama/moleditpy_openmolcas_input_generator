@@ -125,7 +125,8 @@ class MolcasSettings:
     charge: int = 0
     multiplicity: int = 1
     uhf: bool = False  # force UHF even for a singlet
-    mp2_freeze: int = 0  # &MBPT2 FREEze (total frozen occupied orbitals)
+    mp2_freeze: int = 0  # &MBPT2 FREEze (total frozen occupied orbitals); 0 = default
+    mp2_all_electron: bool = False  # FREEze = 0; without it the core is frozen
     # RASSCF active space. With ras1_holes = ras3_electrons = 0 and no
     # RAS1/RAS3 orbital counts, nActEl is the single-number form and the
     # calculation is a CASSCF.
@@ -169,6 +170,7 @@ def default_settings():
         "cd_threshold": 0.0,
         "solvent": "",
         "mp2_freeze": 0,
+        "mp2_all_electron": False,
         "ts_keyword": "",
         "n_act_el": 0,
         "ras2": 0,
@@ -187,16 +189,36 @@ def default_settings():
     }
 
 
+def _is_atom_line(line):
+    """True if the line reads as an element label and three coordinates."""
+    parts = line.split()
+    if len(parts) < 4:
+        return False
+    label = re.sub(r"\d+$", "", parts[0].split(".")[0]).capitalize()
+    try:
+        [float(value) for value in parts[1:4]]
+    except ValueError:
+        return False
+    return label in ELEMENTS
+
+
 def parse_xyz(text):
     """Parse XYZ text (count line, comment line, atom lines) into Atoms."""
-    lines = [ln for ln in text.strip().splitlines() if ln.strip()]
+    lines = text.strip().splitlines()
     if not lines:
         raise ValueError("Empty XYZ text")
     try:
         count = int(lines[0].split()[0])
     except (ValueError, IndexError):
         raise ValueError("First XYZ line must be the atom count") from None
-    body = lines[2:] if len(lines) > count + 1 else lines[1:]
+    # The comment line may be blank, and some files leave it out.
+    has_comment = len(lines) > 1 and not _is_atom_line(lines[1])
+    body = [ln for ln in lines[2 if has_comment else 1 :] if ln.strip()]
+    if len(body) > count and _is_atom_line(body[count]):
+        raise ValueError(
+            f"XYZ declares {count} atoms, but more atom lines follow: "
+            "correct the count in the first line"
+        )
     atoms = []
     for ln in body[:count]:
         parts = ln.split()
@@ -247,6 +269,28 @@ def _check_electrons(s):
         )
 
 
+def _check_inactive(s):
+    """Refuse an inactive count that would give the molecule another charge.
+
+    With INACTIVE given, OpenMolcas takes 2 x inactive + active electrons and
+    ignores Charge. Only for the listed basis sets: they are all-electron,
+    while a typed one may have an ECP.
+    """
+    nuclear = _nuclear_charge(s.atoms)
+    known = {name.lower() for name in BASIS_SETS}
+    if not s.inactive or not s.atoms or nuclear is None or s.basis.lower() not in known:
+        return
+    electrons = nuclear - s.charge
+    counted = 2 * s.inactive + s.n_act_el
+    if counted != electrons:
+        raise ValueError(
+            f"{s.inactive} inactive orbitals and {s.n_act_el} active electrons make "
+            f"{counted} electrons, but the molecule has {electrons}. OpenMolcas would "
+            f"calculate it with charge {nuclear - counted}. Correct the numbers, or set "
+            "the inactive orbitals to 0 (automatic)"
+        )
+
+
 def _validate(s):
     if not s.atoms and not s.coord_file:
         raise ValueError("No atoms: provide atoms or a coordinate file")
@@ -280,6 +324,17 @@ def _validate(s):
         )
     if s.mp2_freeze and s.method != "MP2":
         raise ValueError("MBPT2 FREEze only applies to the MP2 method")
+    if s.mp2_all_electron and s.method == "MP2" and s.mp2_freeze:
+        raise ValueError("All-electron MP2 and frozen orbitals exclude each other")
+    if s.solvent and s.job == "FREQ" and (
+        s.method == "HF" or (s.method == "RASSCF" and not s.caspt2)
+    ):
+        # Seen with 23.10: the analytic Hessian lacks the solvent part, and
+        # the run ends normally with meaningless frequencies.
+        raise ValueError(
+            f"{s.method} frequencies in a PCM solvent are wrong in OpenMolcas: the "
+            "solvent is missing in the second derivatives. Use DFT, or no solvent"
+        )
     if s.mp2_freeze < 0:
         raise ValueError("MBPT2 FREEze must be >= 0")
     if s.ts_keyword:
@@ -301,6 +356,7 @@ def _validate(s):
             )
         if min(s.inactive, s.ras1_orbs, s.ras3_orbs, s.ras1_holes, s.ras3_electrons) < 0:
             raise ValueError("RASSCF orbital/electron counts must be >= 0")
+        _check_inactive(s)
     if s.caspt2:
         if s.method != "RASSCF":
             raise ValueError("CASPT2 needs a RASSCF reference")
@@ -377,6 +433,9 @@ def _mbpt2_lines(s):
         # UG 4.2.31.4.1: FREEze takes one integer, the total number of
         # frozen occupied orbitals.
         lines.append(f" FREEze = {s.mp2_freeze}")
+    elif s.mp2_all_electron:
+        # Without the keyword the non-valence orbitals are frozen.
+        lines.append(" FREEze = 0")
     return lines
 
 

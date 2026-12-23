@@ -11,7 +11,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
@@ -50,7 +51,7 @@ _JOB_CODES = {code: label for label, code in _JOB_LABELS.items()}
 _TS_LABELS = {
     "Minimum (no TS search)": "",
     "TS (mode following)": "TS",
-    "FindTS": "FindTS",
+    "FindTS (add the constraints by hand)": "FindTS",
 }
 _TS_CODES = {code: label for label, code in _TS_LABELS.items()}
 
@@ -213,7 +214,11 @@ class OpenMolcasInputDialog(QDialog):
 
         self.mp2_freeze_spin = QSpinBox()
         self.mp2_freeze_spin.setRange(0, 500)
+        self.mp2_freeze_spin.setSpecialValueText("automatic (core frozen)")
         form.addRow("MP2 frozen orbitals (FREEze)", self.mp2_freeze_spin)
+        self.mp2_all_electron_check = QCheckBox("MP2: correlate all electrons")
+        self.mp2_all_electron_check.toggled.connect(self.mp2_freeze_spin.setDisabled)
+        form.addRow("", self.mp2_all_electron_check)
         left.addLayout(form)
 
         rasscf_box = QGroupBox("RASSCF active space")
@@ -237,6 +242,7 @@ class OpenMolcasInputDialog(QDialog):
         rasscf_form.addRow("Root to optimize", self.relaxroot_spin)
         self.inactive_spin = QSpinBox()
         self.inactive_spin.setRange(0, 500)
+        self.inactive_spin.setSpecialValueText("automatic")
         rasscf_form.addRow("Inactive orbitals", self.inactive_spin)
         self.ras1_spin = QSpinBox()
         self.ras1_spin.setRange(0, 100)
@@ -278,23 +284,23 @@ class OpenMolcasInputDialog(QDialog):
         self.xyz_edit = QPlainTextEdit()
         self.xyz_edit.setPlaceholderText("3\n\nO 0.0 0.0 0.0\nH ...")
         right.addWidget(self.xyz_edit, 1)
+        self.molecule_note = QLabel("")
+        self.molecule_note.setWordWrap(True)
+        self.molecule_note.setStyleSheet("color: #b35900;")
+        self.molecule_note.hide()
+        right.addWidget(self.molecule_note)
+        self.reload_button = QPushButton("Reload from editor")
+        self.reload_button.clicked.connect(self.reload_molecule)
+        right.addWidget(self.reload_button)
 
-        mol = None
-        if self._get_molecule is not None:
-            try:
-                mol = self._get_molecule()
-            except Exception as exc:  # noqa: BLE001  # pragma: no cover - host API guard
-                logger.warning("%s: could not read the molecule: %s", PLUGIN_NAME, exc)
-        if mol is None and context is not None:
-            try:
-                mol = context.current_molecule
-            except Exception:  # noqa: BLE001
-                mol = None
+        mol = self._current_molecule()
         xyz, _ = mol_to_xyz(mol)
         if xyz:
             self.xyz_edit.setPlainText(xyz)
+        self._loaded_state = (xyz, charge_signature(mol))
         self._molecule_xyz = self.xyz_edit.toPlainText()
         self._charge_signature = None
+        self._new_project = False
 
         right.addWidget(QGroupBox("Preview (.input)"))
         self.preview = QPlainTextEdit()
@@ -315,15 +321,7 @@ class OpenMolcasInputDialog(QDialog):
 
         if self.persistent_settings:
             self.apply_settings(self.persistent_settings)
-        # After the settings: their charge and multiplicity belong to the
-        # molecule they were last used for, and are kept for that one only.
-        signature = charge_signature(mol) if xyz else None
-        if signature is not None and signature != self._charge_signature:
-            derived = charge_and_multiplicity(mol)
-            if derived is not None:
-                self.charge_spin.setValue(derived[0])
-                self.mult_spin.setValue(derived[1])
-        self._charge_signature = signature
+        self._take_charge(mol if xyz else None)
 
         watched = (
             self.title_edit,
@@ -339,6 +337,7 @@ class OpenMolcasInputDialog(QDialog):
             self.ipea_spin,
             self.imag_spin,
             self.mp2_freeze_spin,
+            self.mp2_all_electron_check,
             self.nactel_spin,
             self.ras2_spin,
             self.ciroots_spin,
@@ -368,6 +367,96 @@ class OpenMolcasInputDialog(QDialog):
                 widget.textChanged.connect(self._refresh_preview)
         self._refresh_preview()
 
+    # -- molecule --
+
+    def _current_molecule(self):
+        """The molecule in the editor, or None."""
+        mol = None
+        if self._get_molecule is not None:
+            try:
+                mol = self._get_molecule()
+            except Exception as exc:  # noqa: BLE001  # pragma: no cover - host API guard
+                logger.warning("%s: could not read the molecule: %s", PLUGIN_NAME, exc)
+        if mol is None and self._context is not None:
+            try:
+                mol = self._context.current_molecule
+            except Exception:  # noqa: BLE001
+                mol = None
+        return mol
+
+    def _take_charge(self, mol):
+        """Set charge and multiplicity unless they were set for these atoms.
+
+        The values in the dialog belong to the molecule they were last used
+        for, and are kept for that one only.
+        """
+        signature = charge_signature(mol) if mol is not None else None
+        if signature is not None and signature != self._charge_signature:
+            derived = charge_and_multiplicity(mol)
+            if derived is not None:
+                self.charge_spin.setValue(derived[0])
+                self.mult_spin.setValue(derived[1])
+        self._charge_signature = signature
+
+    def reload_molecule(self):
+        """Replace the coordinates by those of the molecule in the editor."""
+        mol = self._current_molecule()
+        xyz, _ = mol_to_xyz(mol)
+        self._loaded_state = (xyz, charge_signature(mol))
+        self._new_project = False
+        self._show_note("" if xyz else "MoleditPy has no 3D molecule now.")
+        self.xyz_edit.setPlainText(xyz)
+        self._molecule_xyz = self.xyz_edit.toPlainText()
+        self._take_charge(mol if xyz else None)
+        self._refresh_preview()
+
+    def follow_molecule(self):
+        """Take over the editor's molecule if it is not the one shown any more.
+
+        Nothing tells the dialog about an edit in the main window, so this
+        runs when the window becomes active, from the menu and before saving.
+        """
+        if self._get_molecule is None and self._context is None:
+            return
+        mol = self._current_molecule()
+        state = (mol_to_xyz(mol)[0], charge_signature(mol))
+        if self._new_project:
+            self.reload_molecule()
+        elif state == self._loaded_state:
+            self._show_note("")
+        elif not state[0]:
+            self._show_note(
+                "MoleditPy has no 3D molecule now. The coordinates above are the "
+                "earlier ones."
+            )
+        elif self.xyz_edit.toPlainText() != self._molecule_xyz:
+            self._show_note(
+                "The molecule in MoleditPy has changed, but these coordinates were "
+                "edited by hand and are kept. Reload from editor replaces them."
+            )
+        else:
+            self.reload_molecule()
+
+    def project_loaded(self, settings):
+        """Show the settings of a project whose molecule is still to come."""
+        self.apply_settings(settings)
+        self._new_project = True
+
+    def _show_note(self, text):
+        self.molecule_note.setText(text)
+        self.molecule_note.setVisible(bool(text))
+
+    def event(self, event):
+        """Coming back from the main window: show the molecule as it is now."""
+        handled = super().event(event)
+        if (
+            event.type() == QEvent.Type.WindowActivate
+            and hasattr(self, "_new_project")
+            and self.isVisible()
+        ):
+            self.follow_molecule()
+        return handled
+
     # -- settings dict (the sibling generators' read/apply pattern) --
 
     def read_settings(self):
@@ -384,7 +473,12 @@ class OpenMolcasInputDialog(QDialog):
             "ricd": self.ricd_check.isChecked(),
             "cd_threshold": self.cd_spin.value(),
             "solvent": self.solvent_combo.currentData() or "",
-            "mp2_freeze": self.mp2_freeze_spin.value(),
+            "mp2_freeze": (
+                0
+                if self.mp2_all_electron_check.isChecked()
+                else self.mp2_freeze_spin.value()
+            ),
+            "mp2_all_electron": self.mp2_all_electron_check.isChecked(),
             "ts_keyword": _TS_LABELS[self.ts_combo.currentText()],
             "n_act_el": self.nactel_spin.value(),
             "ras2": self.ras2_spin.value(),
@@ -421,6 +515,7 @@ class OpenMolcasInputDialog(QDialog):
         self.ricd_check.setChecked(merged["ricd"])
         self.cd_spin.setValue(merged["cd_threshold"])
         self.mp2_freeze_spin.setValue(merged["mp2_freeze"])
+        self.mp2_all_electron_check.setChecked(merged["mp2_all_electron"])
         self.nactel_spin.setValue(merged["n_act_el"])
         self.ras2_spin.setValue(merged["ras2"])
         self.ciroots_spin.setValue(merged["ci_roots"])
@@ -468,6 +563,7 @@ class OpenMolcasInputDialog(QDialog):
         QApplication.clipboard().setText(self.preview.toPlainText())
 
     def _save(self):
+        self.follow_molecule()
         try:
             text = generate_input(self.build_settings())
         except Exception as exc:  # noqa: BLE001
@@ -477,7 +573,7 @@ class OpenMolcasInputDialog(QDialog):
             self, "Save OpenMolcas input", "molcas.input", "Molcas input (*.input)"
         )
         if path:
-            with open(path, "w", encoding="utf-8") as handle:
+            with open(path, "w", encoding="utf-8", newline="\n") as handle:
                 handle.write(text)
             if self._mark_modified is not None:
                 try:

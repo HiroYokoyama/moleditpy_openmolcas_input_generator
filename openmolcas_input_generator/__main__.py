@@ -5,7 +5,7 @@ Usage:
                       [--basis NAME] [--job SP|OPT|FREQ]
                       [--charge N] [--multiplicity N] [--uhf] [--ricd]
                       [--cd-threshold F] [--solvent NAME]
-                      [--mp2-freeze N] [--ts TS|FindTS]
+                      [--mp2-freeze N] [--mp2-all-electron] [--ts TS|FindTS]
                       [--nactel N] [--ras2 N] [--ciroots N] [--rlxroot N]
                       [--inactive N] [--ras1 N] [--ras3 N]
                       [--ras1-holes N] [--ras3-electrons N]
@@ -37,6 +37,7 @@ def main(argv=None):
     gen.add_argument("--cd-threshold", type=float, default=0.0)
     gen.add_argument("--solvent", default="")
     gen.add_argument("--mp2-freeze", type=int, default=0)
+    gen.add_argument("--mp2-all-electron", action="store_true")
     gen.add_argument("--ts", default="", choices=["", "TS", "FindTS"])
     gen.add_argument("--nactel", type=int, default=0)
     gen.add_argument("--ras2", type=int, default=0)
@@ -71,6 +72,7 @@ def main(argv=None):
         cd_threshold=args.cd_threshold,
         solvent=args.solvent,
         mp2_freeze=args.mp2_freeze,
+        mp2_all_electron=args.mp2_all_electron,
         ts_keyword=args.ts,
         n_act_el=args.nactel,
         ras2=args.ras2,

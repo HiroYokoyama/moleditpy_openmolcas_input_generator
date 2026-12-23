@@ -357,3 +357,61 @@ def test_root_to_follow_only_where_it_is_used():
     assert "RLXRoot" not in text
     with pytest.raises(ValueError, match="there are 2 CI roots"):
         generate_input(MolcasSettings(job="OPT", ci_roots=2, relax_root=3, **CAS))
+
+
+# --- Active space, frozen core, solvent and XYZ text ---
+
+
+def test_inactive_count_must_give_the_charge():
+    # 2 x 1 + 4 electrons: OpenMolcas calculated water as a 4+ ion.
+    with pytest.raises(ValueError, match="with charge 4"):
+        generate_input(MolcasSettings(inactive=1, **CAS))
+    assert " Inactive = 3\n" in generate_input(MolcasSettings(inactive=3, **CAS))
+    assert "Inactive" not in generate_input(MolcasSettings(**CAS))  # automatic
+    cation = {**CAS, "n_act_el": 3, "charge": 1, "multiplicity": 2}
+    assert " Inactive = 3\n" in generate_input(MolcasSettings(inactive=3, **cation))
+
+
+def test_inactive_count_is_not_judged_for_a_typed_basis():
+    # It may have an ECP, which takes away electrons.
+    generate_input(MolcasSettings(inactive=1, basis="H.ECP.somebody", **CAS))
+
+
+@pytest.mark.parametrize(
+    "method", [{}, {"method": "RASSCF", "n_act_el": 4, "ras2": 4}]
+)
+def test_solvent_frequencies_refused_without_a_solvent_hessian(method):
+    base = {"atoms": WATER, "solvent": "water", **method}
+    with pytest.raises(ValueError, match="frequencies in a PCM solvent"):
+        generate_input(MolcasSettings(job="FREQ", **base))
+    for job in ("SP", "OPT"):
+        generate_input(MolcasSettings(job=job, **base))
+    generate_input(MolcasSettings(atoms=WATER, solvent="water", method="DFT", job="FREQ"))
+
+
+def test_all_electron_mp2_is_written():
+    # Without FREEze the core is frozen.
+    settings = MolcasSettings(atoms=WATER, method="MP2", mp2_all_electron=True)
+    assert generate_input(settings).endswith("&MBPT2\n FREEze = 0\n")
+    settings.mp2_freeze = 1
+    with pytest.raises(ValueError, match="exclude each other"):
+        generate_input(settings)
+
+
+def test_parse_xyz_does_not_lose_an_atom():
+    more = "O 0 0 0\nH 0 0 1\nH 0 1 0\nHe 0 0 5\n"
+    for text in ("3\n\n" + more, "3\ncomment\n" + more, "3\n" + more):
+        with pytest.raises(ValueError, match="more atom lines"):
+            parse_xyz(text)
+        atoms = parse_xyz(text.replace("3", "4", 1))
+        assert [atom.symbol for atom in atoms] == ["O", "H", "H", "He"]
+
+
+def test_parse_xyz_reads_the_first_frame_and_skips_blank_lines():
+    frame = "2\n\nH 0 0 0\n\nH 0 0 0.74\n"
+    assert parse_xyz(frame + "2\n\nH 0 0 0\nH 0 0 0.80\n") == [
+        Atom("H", 0.0, 0.0, 0.0),
+        Atom("H", 0.0, 0.0, 0.74),
+    ]
+    with pytest.raises(ValueError, match="declares 3 atoms, found 2"):
+        parse_xyz("3\n\nH 0 0 0\nH 0 0 0.74\n")
