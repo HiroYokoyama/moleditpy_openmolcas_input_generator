@@ -97,7 +97,7 @@ SOLVENTS = [
 
 METHODS = ["HF", "DFT", "MP2", "RASSCF"]
 JOBS = ["SP", "OPT", "FREQ"]
-TS_KEYWORDS = ["TS", "FindTS"]
+TS_KEYWORDS = ["TS"]
 
 
 @dataclass
@@ -146,7 +146,7 @@ class MolcasSettings:
     caspt2_multistate: bool = False  # MULTistate over all ci_roots
     # Single-JOBIPH spin-orbit RASSI after the RASSCF (SP only).
     rassi_so: bool = False
-    # SLAPAF transition-state search keyword: "" | "TS" | "FindTS".
+    # SLAPAF transition-state search keyword: "" | "TS".
     ts_keyword: str = ""
     job: str = "SP"  # SP | OPT | FREQ
 
@@ -240,6 +240,22 @@ def atoms_to_xyz(atoms, comment=""):
     return "\n".join(lines)
 
 
+def is_ghost_label(label):
+    """True for the XYZ Editor's ghost labels: ``H:``, ``H-Bq``, ``Bq``."""
+    label = str(label).strip().upper()
+    return label == "BQ" or label.endswith((":", "-BQ"))
+
+
+def refuse_ghosts(symbols):
+    """Raise ValueError when *symbols* has a ghost atom, which is not written."""
+    ghosts = [str(symbol) for symbol in symbols if is_ghost_label(symbol)]
+    if ghosts:
+        raise ValueError(
+            f"The molecule has {len(ghosts)} ghost atom(s) ({ghosts[0]}), which this "
+            "plugin cannot write. Remove them in the XYZ Editor."
+        )
+
+
 def _nuclear_charge(atoms):
     """Sum of the atomic numbers, or None if a label is not an element."""
     total = 0
@@ -302,6 +318,7 @@ def _validate(s):
         raise ValueError("Basis set must not be empty")
     if s.multiplicity < 1:
         raise ValueError("Multiplicity must be >= 1")
+    refuse_ghosts(atom.symbol for atom in s.atoms)
     _check_electrons(s)
     if s.method == "DFT" and s.functional not in FUNCTIONALS:
         raise ValueError(
@@ -534,9 +551,8 @@ def generate_input(s):
         out.extend(_wavefunction_lines(s))
         out.append("&SLAPAF")
         if s.ts_keyword:
-            # SLAPAF TS / FindTS transition-state search (Tut. 3.2.2 /
-            # 3.3.17 basic keywords; FindTS pairs with GATEWAY
-            # constraints, which this generator does not emit).
+            # Mode following (Tut. 3.2.2). FindTS is not offered: it stops
+            # after one geometry without constraints, which are not written.
             out.append(f" {s.ts_keyword}")
         out.append(">>> EndDo")
     else:

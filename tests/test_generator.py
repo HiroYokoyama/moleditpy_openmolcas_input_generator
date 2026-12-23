@@ -250,8 +250,12 @@ def test_opt_ts_search():
     settings = MolcasSettings(atoms=WATER, job="OPT", ts_keyword="TS")
     text = generate_input(settings)
     assert "&SLAPAF\n TS\n>>> EndDo\n" in text
+
+
+def test_findts_is_refused_without_its_constraints():
     settings = MolcasSettings(atoms=WATER, job="OPT", ts_keyword="FindTS")
-    assert "&SLAPAF\n FindTS\n" in generate_input(settings)
+    with pytest.raises(ValueError, match="FindTS"):
+        generate_input(settings)
 
 
 def test_rassi_spin_orbit():

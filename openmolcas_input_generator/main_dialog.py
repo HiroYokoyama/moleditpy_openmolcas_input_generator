@@ -39,6 +39,7 @@ from .writer import (
     MolcasSettings,
     default_settings,
     generate_input,
+    is_ghost_label,
     parse_xyz,
 )
 
@@ -51,9 +52,17 @@ _JOB_CODES = {code: label for label, code in _JOB_LABELS.items()}
 _TS_LABELS = {
     "Minimum (no TS search)": "",
     "TS (mode following)": "TS",
-    "FindTS (add the constraints by hand)": "FindTS",
 }
 _TS_CODES = {code: label for label, code in _TS_LABELS.items()}
+
+
+def atom_symbol(atom):
+    """Element of an RDKit atom, or its label when it is a ghost atom."""
+    if atom.HasProp("custom_symbol"):
+        label = atom.GetProp("custom_symbol").strip()
+        if is_ghost_label(label):
+            return label
+    return atom.GetSymbol()
 
 
 def mol_to_xyz(mol):
@@ -65,7 +74,7 @@ def mol_to_xyz(mol):
         lines = [str(mol.GetNumAtoms()), ""]
         for atom in mol.GetAtoms():
             pos = conf.GetAtomPosition(atom.GetIdx())
-            lines.append(f"{atom.GetSymbol()} {pos.x:.6f} {pos.y:.6f} {pos.z:.6f}")
+            lines.append(f"{atom_symbol(atom)} {pos.x:.6f} {pos.y:.6f} {pos.z:.6f}")
     except Exception:  # noqa: BLE001
         return "", 0
     charge = 0
@@ -87,6 +96,8 @@ def charge_and_multiplicity(mol):
     try:
         charge = electrons = unpaired = 0
         for atom in mol.GetAtoms():
+            if is_ghost_label(atom_symbol(atom)):
+                continue  # neither nucleus nor electrons
             charge += atom.GetFormalCharge()
             electrons += atom.GetAtomicNum()
             unpaired += atom.GetNumRadicalElectrons()
@@ -107,7 +118,7 @@ def charge_signature(mol):
     try:
         return [
             [
-                int(atom.GetAtomicNum()),
+                0 if is_ghost_label(atom_symbol(atom)) else int(atom.GetAtomicNum()),
                 int(atom.GetFormalCharge()),
                 int(atom.GetNumRadicalElectrons()),
             ]
@@ -506,7 +517,9 @@ class OpenMolcasInputDialog(QDialog):
         self.functional_combo.setCurrentText(merged["functional"])
         self.basis_combo.setCurrentText(merged["basis"])
         self.job_combo.setCurrentText(_JOB_CODES.get(merged["job"], "Single Point"))
-        self.ts_combo.setCurrentText(_TS_CODES.get(merged["ts_keyword"], ""))
+        # Projects of earlier versions can hold FindTS, which is no longer offered.
+        ts_code = "TS" if merged["ts_keyword"] == "FindTS" else merged["ts_keyword"]
+        self.ts_combo.setCurrentText(_TS_CODES.get(ts_code, _TS_CODES[""]))
         index = self.solvent_combo.findData(merged["solvent"])
         self.solvent_combo.setCurrentIndex(max(index, 0))
         self.charge_spin.setValue(merged["charge"])

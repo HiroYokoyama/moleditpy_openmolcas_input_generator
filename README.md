@@ -45,7 +45,7 @@ One `.input` file with the standard module chain:
   shifts, reaction-field perturbation in solvent
 - Spin-orbit RASSI over the roots of one RASSCF (single point;
   `AMFI` requested in GATEWAY)
-- Transition-state search in optimizations (`&SLAPAF` `TS` / `FindTS`)
+- Transition-state search in optimizations (`&SLAPAF` `TS`)
 
 ## Install
 

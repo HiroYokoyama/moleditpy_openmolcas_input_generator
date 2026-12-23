@@ -371,3 +371,31 @@ def test_automatic_values_are_labelled(opened):
     assert "FREEze" not in dialog.preview.toPlainText()
     dialog.mp2_all_electron_check.setChecked(True)
     assert " FREEze = 0" in dialog.preview.toPlainText()
+
+
+def test_ghost_atom_is_refused_and_not_counted():
+    from openmolcas_input_generator.main_dialog import (
+        charge_and_multiplicity,
+        charge_signature,
+        mol_to_xyz,
+    )
+    from openmolcas_input_generator.writer import (
+        MolcasSettings,
+        generate_input,
+        parse_xyz,
+    )
+
+    mol = _mol("O")
+    mol.GetAtomWithIdx(1).SetProp("custom_symbol", "H:")
+    assert charge_and_multiplicity(mol) == (0, 2)
+    assert [entry[0] for entry in charge_signature(mol)] == [8, 0, 1]
+    atoms = parse_xyz(mol_to_xyz(mol)[0])
+    with pytest.raises(ValueError, match="ghost atom"):
+        generate_input(MolcasSettings(atoms=atoms))
+
+
+def test_stored_findts_becomes_the_ts_search():
+    _app()
+    dialog = _open({"job": "OPT", "ts_keyword": "FindTS"}, _mol("O"))
+    assert dialog.read_settings()["ts_keyword"] == "TS"
+    dialog.close()
