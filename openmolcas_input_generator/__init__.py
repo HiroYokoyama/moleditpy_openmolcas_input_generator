@@ -8,7 +8,7 @@ from .writer import default_settings
 logger = logging.getLogger(__name__)
 
 PLUGIN_NAME = "OpenMolcas Input Generator"
-PLUGIN_VERSION = "0.1.2"
+PLUGIN_VERSION = "0.1.3"
 PLUGIN_AUTHOR = "HiroYokoyama"
 PLUGIN_DESCRIPTION = (
     "Input generator for OpenMolcas: builds a single .input file "
@@ -113,6 +113,8 @@ def initialize(context):
             return
         saved = data.get("settings")
         if isinstance(saved, dict):
+            # Older projects do not say which atoms their charge is for.
+            current_settings.pop("charge_mult_atoms", None)
             current_settings.update(saved)
             dlg = context.get_window(WINDOW_ID)
             if dlg is not None:

@@ -21,6 +21,7 @@ GATEWAY_WATER = """&GATEWAY
  Title = OpenMolcas calculation
  Coord
  3
+
  O 0.000000 0.000000 0.000000
  H 0.758602 0.000000 0.504284
  H 0.758602 0.000000 -0.504284
@@ -279,3 +280,80 @@ def test_expansion_validation_errors():
     with pytest.raises(ValueError):
         # RASSI spin-orbit is not combined with CASPT2.
         generate_input(MolcasSettings(caspt2=True, rassi_so=True, **base))
+
+
+# --- Input that OpenMolcas accepts, for the state that was asked for ---
+
+
+def _read_like_openmolcas(text):
+    """Atoms and units as Read_XYZ (src/gateway_util/xyz.F90) sees them."""
+    lines = text.splitlines()
+    start = lines.index(" Coord")
+    count = int(lines[start + 1])
+    comment = lines[start + 2]
+    atoms = []
+    for line in lines[start + 3 : start + 3 + count]:
+        label, x, y, z = line.split()
+        atoms.append(Atom(label, float(x), float(y), float(z)))
+    return atoms, comment
+
+
+def test_inline_coordinates_have_the_comment_line():
+    # A title with a unit in it must not reach the comment line.
+    text = generate_input(MolcasSettings(atoms=WATER, title="water in bohr"))
+    atoms, comment = _read_like_openmolcas(text)
+    assert atoms == WATER
+    assert comment == ""
+
+
+@pytest.mark.parametrize(
+    "charge, multiplicity, fits",
+    [(0, 1, True), (0, 3, True), (2, 1, True), (1, 2, True), (0, 2, False),
+     (1, 1, False), (0, 13, False), (10, 1, False)],
+)
+def test_charge_and_multiplicity_must_fit_the_electrons(charge, multiplicity, fits):
+    settings = MolcasSettings(atoms=WATER, charge=charge, multiplicity=multiplicity)
+    if fits:
+        assert f" Charge = {charge}\n" in generate_input(settings)
+    else:
+        with pytest.raises(ValueError, match="do not fit"):
+            generate_input(settings)
+
+
+def test_electron_check_reads_numbered_labels_and_skips_unknown_ones():
+    hydrogen = [Atom("H1", 0.0, 0.0, 0.0), Atom("H2", 0.0, 0.0, 0.74)]
+    generate_input(MolcasSettings(atoms=hydrogen))
+    with pytest.raises(ValueError, match="do not fit 2 electrons"):
+        generate_input(MolcasSettings(atoms=hydrogen, multiplicity=2))
+    generate_input(MolcasSettings(atoms=[Atom("X", 0.0, 0.0, 0.0)], multiplicity=2))
+    generate_input(MolcasSettings(coord_file="radical.xyz", multiplicity=2))
+
+
+@pytest.mark.parametrize("job", ["SP", "OPT", "FREQ"])
+@pytest.mark.parametrize("open_shell", [{"multiplicity": 3}, {"uhf": True}])
+def test_open_shell_mp2_is_refused(job, open_shell):
+    with pytest.raises(ValueError, match="closed shells only"):
+        generate_input(MolcasSettings(atoms=WATER, method="MP2", job=job, **open_shell))
+
+
+CAS = {"atoms": WATER, "method": "RASSCF", "n_act_el": 4, "ras2": 4}
+
+
+@pytest.mark.parametrize("job", ["OPT", "FREQ"])
+@pytest.mark.parametrize("caspt2", [False, True])
+def test_state_average_names_the_root_to_follow(job, caspt2):
+    text = generate_input(MolcasSettings(job=job, ci_roots=2, caspt2=caspt2, **CAS))
+    assert " CIRoot = 2 2 1\n RLXRoot = 1\n" in text
+    text = generate_input(
+        MolcasSettings(job=job, ci_roots=3, relax_root=2, caspt2=caspt2, **CAS)
+    )
+    assert " CIRoot = 3 3 1\n RLXRoot = 2\n" in text
+
+
+def test_root_to_follow_only_where_it_is_used():
+    assert "RLXRoot" not in generate_input(MolcasSettings(ci_roots=3, **CAS))
+    # Left over from an earlier state average: no reason to refuse.
+    text = generate_input(MolcasSettings(job="OPT", relax_root=3, **CAS))
+    assert "RLXRoot" not in text
+    with pytest.raises(ValueError, match="there are 2 CI roots"):
+        generate_input(MolcasSettings(job="OPT", ci_roots=2, relax_root=3, **CAS))

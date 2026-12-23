@@ -6,7 +6,18 @@ See design.md for the verified keyword table, sources, and the list of
 items that were deliberately excluded as unverified.
 """
 
+import re
 from dataclasses import dataclass, field
+
+# Element symbols in atomic-number order (index + 1 == Z).
+_SYMBOLS = (
+    "H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe "
+    "Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In "
+    "Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf "
+    "Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am "
+    "Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og"
+)
+ELEMENTS = _SYMBOLS.split()
 
 # Basis-set labels verified in the manual: GATEWAY users guide
 # (BASIS example "STO-3G, H.6-31G*", default ANO-S-MB, "ANO-L-VTZP"
@@ -121,6 +132,7 @@ class MolcasSettings:
     n_act_el: int = 0
     ras2: int = 0
     ci_roots: int = 1
+    relax_root: int = 1  # RLXRoot: root followed by OPT / FREQ, ci_roots > 1
     inactive: int = 0  # INACTIVE orbitals (single count: group is C1)
     ras1_orbs: int = 0  # RAS1 orbital count (single count: group is C1)
     ras3_orbs: int = 0  # RAS3 orbital count (single count: group is C1)
@@ -161,6 +173,7 @@ def default_settings():
         "n_act_el": 0,
         "ras2": 0,
         "ci_roots": 1,
+        "relax_root": 1,
         "inactive": 0,
         "ras1_orbs": 0,
         "ras3_orbs": 0,
@@ -205,6 +218,35 @@ def atoms_to_xyz(atoms, comment=""):
     return "\n".join(lines)
 
 
+def _nuclear_charge(atoms):
+    """Sum of the atomic numbers, or None if a label is not an element."""
+    total = 0
+    for atom in atoms:
+        symbol = re.sub(r"\d+$", "", atom.symbol)  # numbered labels: "H1"
+        if symbol not in ELEMENTS:
+            return None
+        total += ELEMENTS.index(symbol) + 1
+    return total
+
+
+def _check_electrons(s):
+    """Refuse a charge and multiplicity that the atoms cannot have.
+
+    An ECP basis takes away an even number of electrons, so the check
+    holds for it too. A coordinate file is not read here.
+    """
+    nuclear = _nuclear_charge(s.atoms)
+    if not s.atoms or nuclear is None:
+        return
+    electrons = nuclear - s.charge
+    paired = electrons - (s.multiplicity - 1)
+    if electrons < 1 or paired < 0 or paired % 2:
+        raise ValueError(
+            f"Charge {s.charge} and multiplicity {s.multiplicity} do not fit "
+            f"{electrons} electrons"
+        )
+
+
 def _validate(s):
     if not s.atoms and not s.coord_file:
         raise ValueError("No atoms: provide atoms or a coordinate file")
@@ -216,6 +258,7 @@ def _validate(s):
         raise ValueError("Basis set must not be empty")
     if s.multiplicity < 1:
         raise ValueError("Multiplicity must be >= 1")
+    _check_electrons(s)
     if s.method == "DFT" and s.functional not in FUNCTIONALS:
         raise ValueError(
             f"Functional {s.functional!r} is not a verified native KSDFT keyword"
@@ -227,6 +270,13 @@ def _validate(s):
     if s.solvent and s.solvent.lower() not in SOLVENTS:
         raise ValueError(
             f"Solvent {s.solvent!r} is not in the manual's PCM solvent list"
+        )
+    if s.method == "MP2" and (s.multiplicity != 1 or s.uhf):
+        # UG 4.2.31: "closed-shell Hartree-Fock reference". MBPT2 does not
+        # stop for a UHF reference: it gives a wrong energy.
+        raise ValueError(
+            "MP2 in OpenMolcas is for closed shells only: it needs "
+            "multiplicity 1 without UHF. For open shells use RASSCF with CASPT2"
         )
     if s.mp2_freeze and s.method != "MP2":
         raise ValueError("MBPT2 FREEze only applies to the MP2 method")
@@ -244,6 +294,11 @@ def _validate(s):
             raise ValueError("RASSCF needs ras2 > 0")
         if s.ci_roots < 1:
             raise ValueError("RASSCF needs ci_roots >= 1")
+        if _follows_root(s) and not 1 <= s.relax_root <= s.ci_roots:
+            raise ValueError(
+                f"Root to optimize is {s.relax_root}, but there are "
+                f"{s.ci_roots} CI roots"
+            )
         if min(s.inactive, s.ras1_orbs, s.ras3_orbs, s.ras1_holes, s.ras3_electrons) < 0:
             raise ValueError("RASSCF orbital/electron counts must be >= 0")
     if s.caspt2:
@@ -262,15 +317,23 @@ def _validate(s):
             raise ValueError("RASSI spin-orbit is not combined with CASPT2")
 
 
+def _follows_root(s):
+    """True when OPT / FREQ has to pick one root of a state average."""
+    return s.method == "RASSCF" and s.ci_roots > 1 and s.job in ("OPT", "FREQ")
+
+
 def _gateway_lines(s):
     lines = ["&GATEWAY", f" Title = {s.title}"]
     if s.coord_file:
         lines.append(f" Coord = {s.coord_file}")
     else:
-        # Inline XYZ as in the GATEWAY users guide: the Coord keyword is
-        # followed by the atom count and the atom lines (no comment line).
+        # Inline XYZ as in the GATEWAY users guide: atom count, comment
+        # line, atom lines. The comment line is always read, so without it
+        # the first atom is lost. It stays empty: "bohr" or "a.u." in it
+        # would change the units.
         lines.append(" Coord")
         lines.append(f" {len(s.atoms)}")
+        lines.append("")
         for a in s.atoms:
             lines.append(f" {a.symbol} {a.x:.6f} {a.y:.6f} {a.z:.6f}")
     lines.append(f" Basis = {s.basis}")
@@ -345,6 +408,10 @@ def _rasscf_lines(s):
         # State average over the ci_roots lowest roots, equal weights:
         # the RASSCF users guide states CIROot = n n 1 is exactly that.
         lines.append(f" CIRoot = {s.ci_roots} {s.ci_roots} 1")
+    if _follows_root(s):
+        # UG 4.2.47 (RLXRoot). Without it OpenMolcas follows the highest
+        # root. CASPT2 takes the root over from here.
+        lines.append(f" RLXRoot = {s.relax_root}")
     return lines
 
 

@@ -36,10 +36,11 @@ One `.input` file with the standard module chain:
   optional CD threshold
 - PCM solvent via the GATEWAY reaction-field input (the manual's 21
   implemented solvents)
-- MP2 with an optional frozen-core count (`FREEze`)
+- MP2 (closed shells only, as in OpenMolcas) with an optional frozen-core count (`FREEze`)
 - CASSCF/RASSCF: charge, spin, active electrons (nActEl, one- or
   three-number form), RAS1/RAS2/RAS3 and INACTIVE counts, CI roots
-  (single root or equal-weight state average)
+  (single root or equal-weight state average); in a state average, the
+  root that an optimization or frequency job follows (`RLXRoot`)
 - CASPT2 after RASSCF: single-state or MS-CASPT2, IPEA and imaginary
   shifts, reaction-field perturbation in solvent
 - Spin-orbit RASSI over the roots of one RASSCF (single point;
@@ -56,8 +57,8 @@ directory.
 
 **File → Export → OpenMolcas Input (.input)...**
 
-The dialog starts from the current molecule (coordinates and formal
-charge), shows a live preview of the `.input` file, and saves it as
+The dialog starts from the current molecule (coordinates, formal
+charge, and multiplicity from its radical electrons), shows a live preview of the `.input` file, and saves it as
 `molcas.input` by default. Settings are remembered with the project.
 
 ## Command line
@@ -73,6 +74,7 @@ moleditpy -r openmolcas_input_generator generate water.xyz --method DFT --job OP
  Title = OpenMolcas calculation
  Coord
  3
+
  O 0.000000 0.000000 0.000000
  H 0.758602 0.000000 0.504284
  H 0.758602 0.000000 -0.504284

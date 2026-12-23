@@ -14,7 +14,7 @@ the manual is excluded and listed below — never guessed.
 | Module header | `&GATEWAY` | UG §4.2.20 |
 | Title | `Title = <text>` | UG §4.2.20.1.1 (TITLE); Tut. §3.3.3 example |
 | Coordinates, file | `Coord = water.xyz` | Tut. §3.3.3; Tut. §3.2.1 |
-| Coordinates, inline | `Coord` then atom count, then one `El x y z` line per atom (no comment line) | UG §4.2.20.1.2.2 (COORD + BASIS example); §3.3.3 keyword list ("Coord — File name or inline number of atoms and XYZ coordinates") |
+| Coordinates, inline | `Coord`, then atom count, then an empty comment line, then one `El x y z` line per atom. The comment line is always read; "bohr" or "a.u." in it changes the units, so nothing is written there | UG §4.2.20.1.2.2 (COORD: "Second line (a comment line)"); source `src/gateway_util/xyz.F90`; §3.3.3 keyword list ("Coord — File name or inline number of atoms and XYZ coordinates") |
 | Basis, global | `Basis = ANO-RCC-VDZP` | UG §4.2.20.1.2.2 (BASIS keyword) |
 | Basis label `6-31G*` | `Basis = STO-3G, H.6-31G*` example | UG §4.2.20.1.2.2 |
 | Basis labels ANO-RCC-VDZ/VDZP/VTZP/VQZP | basis library listing (`Br.ANO-RCC-VDZP` etc., `pymolcas help_basis` output) | Molcas forum quoting the basis library; ANO-RCC-VTZP/VDZP also in common CASSCF usage (molcas_suite docs) |
@@ -60,12 +60,14 @@ the manual is excluded and listed below — never guessed.
 | Active orbitals | `RAS2 = 6` (all occupations allowed → CAS space) | Tut. §3.3.7; UG §4.2.47 |
 | Single root | `CIRoot = 1 1; 1` — "Default values are NROOTS = LROOTS = IROOT = 1 … the same as the input CIRoot= 1 1; 1" | UG §4.2.47 (CIROot) |
 | State average | `CIRoot = n n 1` — "STAVerage = n is equivalent to CIROot = n n 1" (n lowest roots, equal weights) | UG §4.2.47 (STAVerage/CIROot) |
+| Root to follow | `RLXRoot = 1` — "Specifies which root to be relaxed in a geometry optimization of a state average wave function". Written for OPT and FREQ with more than one CI root, because OpenMolcas otherwise follows the highest root; &CASPT2 takes it over ("Defaults to the highest root or root defined by the same keyword in the RASSCF module") | UG §4.2.47 (RLXRoot); UG §4.2.3 (RLXRoot) |
 
 ### &MBPT2 (MP2) (Users Guide §4.2.31; Tutorials §3.3.6 / MBPT2)
 
 | Item | Emitted form | Source |
 |---|---|---|
 | Module header, no compulsory keywords | `&MBPT2` after an &SCF reference ("No compulsory keywords are required for MBPT2") | UG §4.2.31.4 |
+| Closed shells only | multiplicity > 1 or UHF is refused: MBPT2 is for a "closed-shell Hartree–Fock reference wave function", and gives a wrong energy instead of an error for a UHF one | UG §4.2.31 (Description) |
 | Frozen core | `FREEze = 2` — one integer, the total number of frozen occupied orbitals (the per-symmetry FROZen/DELEted forms are not offered) | UG §4.2.31.4.1 |
 
 ### &CASPT2 (Users Guide §4.2.3; Tutorials §3.3.8)
@@ -129,6 +131,7 @@ HF single point (water, ANO-RCC-VDZP):
  Title = OpenMolcas calculation
  Coord
  3
+
  O 0.000000 0.000000 0.000000
  H 0.758602 0.000000 0.504284
  H 0.758602 0.000000 -0.504284
@@ -241,9 +244,8 @@ Deliberate differences kept:
 
 ## Risk note
 
-No OpenMolcas binary is available in this environment, so nothing here
-was verified by running a calculation — the same caveat as the earlier
-manual-only keyword audits. The highest-risk assumption is the inline
-Coord block (atom count followed directly by atom lines, with no XYZ
-comment line), which follows the GATEWAY users-guide examples exactly
-but should be confirmed with a real run before a release is tagged.
+The keywords were taken from the manual. The inline Coord block needs
+the XYZ comment line: up to v0.1.2 it was missing, and OpenMolcas 23.10
+stopped with "Error reading geometry" for every input. With an empty
+comment line the same inputs run. The `RLXRoot` line of v0.1.3 was not
+confirmed by a run.
