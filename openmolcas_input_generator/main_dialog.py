@@ -573,7 +573,7 @@ class OpenMolcasInputDialog(QDialog):
             self, "Save OpenMolcas input", "molcas.input", "Molcas input (*.input)"
         )
         if path:
-            with open(path, "w", encoding="utf-8") as handle:
+            with open(path, "w", encoding="utf-8", newline="\n") as handle:
                 handle.write(text)
             if self._mark_modified is not None:
                 try:
